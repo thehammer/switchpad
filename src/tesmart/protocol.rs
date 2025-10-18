@@ -65,6 +65,8 @@ impl Command {
 }
 
 impl Response {
+    /// Parse a response from the switch. For query responses, you should use
+    /// `from_bytes_with_command` to help interpret the data correctly.
     pub fn from_bytes(bytes: &[u8]) -> Self {
         // Basic validation
         if bytes.len() < 3 {
@@ -82,38 +84,115 @@ impl Response {
             return Response::Error("Invalid prefix".to_string());
         }
 
-        // For very short responses (like just prefix + maybe one byte), treat as Ack
-        if bytes.len() < 5 {
+        // TESmart sends responses in format: [PREFIX][COMMAND_TYPE][DATA]
+        // The suffix (0xEE) is NOT always present in responses
+        // Minimum valid response is PREFIX + command type + 1 byte data = 5 bytes
+
+        if bytes.len() < 4 {
+            // Just prefix + maybe 1 byte, treat as Ack
             return Response::Ack;
         }
 
-        // Check suffix if we have enough bytes
-        if bytes[bytes.len() - 1] != SUFFIX {
-            return Response::Error(format!("Invalid suffix: expected 0x{:02X}, got 0x{:02X}", SUFFIX, bytes[bytes.len() - 1]));
-        }
+        // Parse command type (byte 3, right after prefix)
+        let command_type = bytes[3];
 
-        // Parse command type
-        match bytes[3] {
+        match command_type {
             0x10 => {
-                // Active input response
-                let input = bytes[4];
-                if input >= 1 && input <= 16 {
-                    Response::ActiveInput(input)
+                // Active input response: PREFIX + 0x10 + INPUT_NUMBER
+                if bytes.len() >= 5 {
+                    let input = bytes[4];
+                    if input >= 1 && input <= 16 {
+                        Response::ActiveInput(input)
+                    } else {
+                        Response::Error(format!("Invalid input in response: {}", input))
+                    }
                 } else {
-                    Response::Error(format!("Invalid input in response: {}", input))
+                    Response::Error("Active input response too short".to_string())
                 }
             }
             0x11 => {
-                // Buzzer state response
-                Response::BuzzerState(bytes[4] == 0x01)
+                // Buzzer state response: PREFIX + 0x11 + STATE
+                if bytes.len() >= 5 {
+                    Response::BuzzerState(bytes[4] == 0x01)
+                } else {
+                    Response::Error("Buzzer state response too short".to_string())
+                }
             }
             0x01 | 0x02 => {
                 // Command acknowledgment
                 Response::Ack
             }
             _ => {
-                // Unknown command type, but if we got here it has valid prefix/suffix
-                // Treat as acknowledgment
+                // For responses from switch commands (not queries), the response is often
+                // just PREFIX + data byte(s), treat as acknowledgment
+                Response::Ack
+            }
+        }
+    }
+
+    /// Parse a response with knowledge of what command was sent.
+    /// This is needed because TESmart switches don't include the command type in responses.
+    ///
+    /// Response format from TESmart:
+    /// - Packet 1: [0xAA, 0xBB, 0x03, 0x11] (response prefix - 4 bytes)
+    /// - Packet 2: [DATA] (the actual data byte)
+    /// When combined: [0xAA, 0xBB, 0x03, 0x11, DATA]
+    pub fn from_bytes_with_command(bytes: &[u8], command: &Command) -> Self {
+        // Basic validation
+        if bytes.len() < 3 {
+            return Response::Error("Response too short".to_string());
+        }
+
+        // Check if this is just the prefix (acknowledgment)
+        if bytes.len() <= 4 && &bytes[0..3] == PREFIX.as_slice() {
+            return Response::Ack;
+        }
+
+        // Check for proper prefix
+        if &bytes[0..3] != PREFIX.as_slice() {
+            return Response::Error("Invalid prefix".to_string());
+        }
+
+        // Check for response prefix (PREFIX + 0x11)
+        const RESPONSE_PREFIX: [u8; 4] = [0xAA, 0xBB, 0x03, 0x11];
+        let has_response_prefix = bytes.len() >= 4 && &bytes[0..4] == RESPONSE_PREFIX.as_slice();
+
+        // For query commands, expect data after the response prefix
+        match command {
+            Command::QueryActive => {
+                // Response format: [0xAA, 0xBB, 0x03, 0x11] [INPUT_NUMBER]
+                // Input number is 0-based in response, we convert to 1-based
+                if has_response_prefix && bytes.len() >= 5 {
+                    let input = bytes[4] + 1; // Byte 4 is the data, convert from 0-based to 1-based
+                    if input >= 1 && input <= 16 {
+                        Response::ActiveInput(input)
+                    } else {
+                        Response::Error(format!("Invalid input in response: {} (raw: {})", input, bytes[4]))
+                    }
+                } else if !has_response_prefix && bytes.len() >= 4 {
+                    // Fallback: if no 0x11 in response prefix, data is at byte 3
+                    let input = bytes[3] + 1;
+                    if input >= 1 && input <= 16 {
+                        Response::ActiveInput(input)
+                    } else {
+                        Response::Error(format!("Invalid input in response: {} (raw: {})", input, bytes[3]))
+                    }
+                } else {
+                    Response::Error(format!("Active input response too short: {} bytes", bytes.len()))
+                }
+            }
+            Command::QueryBuzzer => {
+                // Response format: [0xAA, 0xBB, 0x03, 0x11] [STATE]
+                if has_response_prefix && bytes.len() >= 5 {
+                    Response::BuzzerState(bytes[4] == 0x01)
+                } else if !has_response_prefix && bytes.len() >= 4 {
+                    Response::BuzzerState(bytes[3] == 0x01)
+                } else {
+                    Response::Error("Buzzer state response too short".to_string())
+                }
+            }
+            Command::SwitchInput(_) | Command::SetBuzzer(_) => {
+                // Set/switch commands just get acknowledgment
                 Response::Ack
             }
         }
@@ -181,6 +260,33 @@ mod tests {
         match response {
             Response::Ack => (),
             _ => panic!("Expected Ack for short response, got {:?}", response),
+        }
+    }
+
+    #[test]
+    fn test_parse_active_input_with_command() {
+        // TESmart sends: [0xAA, 0xBB, 0x03, 0x11] [INPUT_NUMBER_0_BASED]
+        // For input 6 (0-based = 5)
+        let bytes = vec![0xAA, 0xBB, 0x03, 0x11, 0x05];
+        let command = Command::QueryActive;
+        let response = Response::from_bytes_with_command(&bytes, &command);
+
+        match response {
+            Response::ActiveInput(6) => (), // Should convert 0-based 5 to 1-based 6
+            _ => panic!("Expected ActiveInput(6), got {:?}", response),
+        }
+    }
+
+    #[test]
+    fn test_parse_switch_response_with_command() {
+        // Switch commands get Ack responses
+        let bytes = vec![0xAA, 0xBB, 0x03];
+        let command = Command::SwitchInput(6);
+        let response = Response::from_bytes_with_command(&bytes, &command);
+
+        match response {
+            Response::Ack => (),
+            _ => panic!("Expected Ack for switch command, got {:?}", response),
         }
     }
 }

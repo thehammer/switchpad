@@ -102,21 +102,58 @@ impl TesmartClient {
             .await
             .context("Failed to write command to stream")?;
 
-        // Read response
+        // TESmart switches send responses in multiple packets:
+        // 1. First packet: prefix (0xAA 0xBB 0x03)
+        // 2. Second packet: command type + data (+ sometimes suffix)
+        // We need to read both packets and combine them
+
+        let mut combined_response = Vec::new();
+
+        // Read first packet
         let mut response_buf = vec![0u8; 64];
-        let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut response_buf))
+        let n = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut response_buf))
             .await
-            .context("Timeout waiting for response")?
-            .context("Failed to read response")?;
+            .context("Timeout waiting for first response packet")?
+            .context("Failed to read first response packet")?;
 
         if n == 0 {
             return Err(anyhow::anyhow!("Connection closed by remote"));
         }
 
-        let response_bytes = &response_buf[..n];
-        debug!("Received response: {:02X?}", response_bytes);
+        combined_response.extend_from_slice(&response_buf[..n]);
+        debug!("Received packet 1 ({} bytes): {:02X?}", n, &response_buf[..n]);
 
-        let response = Response::from_bytes(response_bytes);
+        // Check if we need to read a second packet
+        // Responses come in two packets:
+        // - Switch/set commands: [0xAA, 0xBB, 0x03] (3 bytes)
+        // - Query responses: [0xAA, 0xBB, 0x03, 0x11] (4 bytes) then [DATA]
+        let needs_second_packet = (n == 3 && &response_buf[..3] == [0xAA, 0xBB, 0x03])
+            || (n == 4 && &response_buf[..4] == [0xAA, 0xBB, 0x03, 0x11]);
+
+        if needs_second_packet {
+            debug!("Got prefix packet, reading data packet...");
+
+            let mut data_buf = vec![0u8; 64];
+            match tokio::time::timeout(Duration::from_millis(500), stream.read(&mut data_buf)).await {
+                Ok(Ok(n2)) if n2 == 0 => {
+                    debug!("Second packet was empty, using prefix only");
+                }
+                Ok(Ok(n2)) => {
+                    debug!("Received packet 2 ({} bytes): {:02X?}", n2, &data_buf[..n2]);
+                    combined_response.extend_from_slice(&data_buf[..n2]);
+                }
+                Ok(Err(e)) => {
+                    debug!("Error reading second packet: {}, using prefix only", e);
+                }
+                Err(_) => {
+                    debug!("Timeout reading second packet, using prefix only");
+                }
+            }
+        }
+
+        debug!("Combined response ({} bytes): {:02X?}", combined_response.len(), combined_response);
+
+        let response = Response::from_bytes_with_command(&combined_response, command);
         debug!("Parsed response: {:?}", response);
 
         Ok(response)

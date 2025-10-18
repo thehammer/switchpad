@@ -2,7 +2,6 @@ use crate::config::Config;
 use crate::tesmart::TesmartClient;
 use anyhow::Result;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use tokio::time::{interval, Duration};
 use tracing::{debug, error, info};
 
 slint::include_modules!();
@@ -70,10 +69,13 @@ impl GuiApp {
                     Ok(_) => {
                         info!("Successfully switched to input {}", input_id);
 
-                        // Update UI to show new active input
-                        if let Some(ui) = ui.upgrade() {
-                            ui.set_active_input(input_id);
-                        }
+                        // Update UI to show new active input (must be done on UI thread)
+                        let ui_handle = ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_handle.upgrade() {
+                                ui.set_active_input(input_id);
+                            }
+                        });
                     }
                     Err(e) => {
                         error!("Failed to switch input: {}", e);
@@ -83,35 +85,48 @@ impl GuiApp {
         });
 
         // Start polling for active input state in background
+        // We need to use a Slint timer instead of tokio::spawn because the UI event loop
+        // needs to be running for weak references to work
         let poll_client = self.client.clone();
         let poll_ui = ui.as_weak();
         let poll_interval_ms = self.config.switch.polling_interval_ms;
 
-        tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_millis(poll_interval_ms));
+        info!("Setting up polling timer with interval {}ms", poll_interval_ms);
 
-            loop {
-                ticker.tick().await;
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(poll_interval_ms),
+            move || {
+                let client = poll_client.clone();
+                let ui = poll_ui.clone();
 
-                match poll_client.get_active_input().await {
-                    Ok(active) => {
-                        if let Some(ui) = poll_ui.upgrade() {
-                            let current = ui.get_active_input();
-                            if current != active as i32 {
-                                debug!("Active input changed: {} -> {}", current, active);
-                                ui.set_active_input(active as i32);
-                            }
-                        } else {
-                            // UI has been closed
-                            break;
+                // Spawn async task to query the switch
+                tokio::spawn(async move {
+                    debug!("Polling active input...");
+                    match client.get_active_input().await {
+                        Ok(active) => {
+                            debug!("Polled active input: {}", active);
+                            // Update UI on the event loop thread
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui_instance) = ui.upgrade() {
+                                    let current = ui_instance.get_active_input();
+                                    if current != active as i32 {
+                                        info!("Active input changed: {} -> {}", current, active);
+                                        ui_instance.set_active_input(active as i32);
+                                    } else {
+                                        debug!("Active input unchanged: {}", active);
+                                    }
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            error!("Failed to poll active input: {}", e);
                         }
                     }
-                    Err(e) => {
-                        debug!("Failed to poll active input: {}", e);
-                    }
-                }
-            }
-        });
+                });
+            },
+        );
 
         // Run the UI (blocking call)
         info!("Starting UI event loop");

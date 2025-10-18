@@ -66,6 +66,147 @@ component input-button inherits Rectangle {
     }
 }
 
+component setup-screen inherits Rectangle {
+    in property <string> config-url: "";
+    in property <image> qr-code;
+
+    background: #f5f5f5;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 30px;
+        padding: 40px;
+
+        // Welcome message
+        Text {
+            text: "Welcome to Switchpad!";
+            font-size: 32px;
+            font-weight: 700;
+            color: #333333;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Setup Required";
+            font-size: 24px;
+            font-weight: 600;
+            color: #666666;
+            horizontal-alignment: center;
+        }
+
+        // Instructions
+        Rectangle {
+            background: white;
+            border-radius: 12px;
+            drop-shadow-blur: 10px;
+            drop-shadow-color: #00000020;
+
+            VerticalLayout {
+                padding: 30px;
+                spacing: 20px;
+
+                Text {
+                    text: "To configure your TESmart switch:";
+                    font-size: 18px;
+                    color: #333333;
+                    horizontal-alignment: center;
+                }
+
+                HorizontalLayout {
+                    spacing: 15px;
+                    alignment: center;
+
+                    Text {
+                        text: "1️⃣";
+                        font-size: 24px;
+                    }
+
+                    Text {
+                        text: "Scan the QR code or visit the URL below";
+                        font-size: 16px;
+                        color: #666666;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 15px;
+                    alignment: center;
+
+                    Text {
+                        text: "2️⃣";
+                        font-size: 24px;
+                    }
+
+                    Text {
+                        text: "Enter your switch IP address and settings";
+                        font-size: 16px;
+                        color: #666666;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 15px;
+                    alignment: center;
+
+                    Text {
+                        text: "3️⃣";
+                        font-size: 24px;
+                    }
+
+                    Text {
+                        text: "This screen will automatically disappear";
+                        font-size: 16px;
+                        color: #666666;
+                    }
+                }
+            }
+        }
+
+        // QR Code
+        if qr-code.width > 0: Rectangle {
+            background: white;
+            border-radius: 12px;
+            border-width: 2px;
+            border-color: #e0e0e0;
+            width: 250px;
+            height: 250px;
+
+            Image {
+                source: qr-code;
+                width: 230px;
+                height: 230px;
+                image-fit: contain;
+            }
+        }
+
+        // URL
+        Rectangle {
+            background: #2196F3;
+            border-radius: 8px;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+
+                Text {
+                    text: "Configuration URL:";
+                    font-size: 14px;
+                    color: white;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: config-url;
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: white;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Switchpad";
     preferred-width: 800px;
@@ -75,14 +216,22 @@ export component MainWindow inherits Window {
 
     // Properties
     in property <[InputRow]> input-rows: [];
+    in property <bool> show-setup: false;
+    in property <string> config-url: "";
+    in property <image> qr-code;
 
     in-out property <int> active-input: 0;
 
     // Callbacks
     callback input-clicked(int);
 
-    // Input grid - fills entire window
-    Flickable {
+    // Show setup screen or input grid
+    if show-setup: setup-screen {
+        config-url: root.config-url;
+        qr-code: root.qr-code;
+    }
+
+    if !show-setup: Flickable {
         VerticalLayout {
             spacing: 10px;
             padding: 10px;

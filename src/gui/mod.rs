@@ -5,6 +5,7 @@ use notify::{Watcher, RecursiveMode, Event, EventKind};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::path::{Path, PathBuf};
 use tracing::{debug, error, info, warn};
+use qrcode::QrCode;
 
 slint::include_modules!();
 
@@ -39,39 +40,110 @@ fn load_image(path: &Path) -> Option<Image> {
     }
 }
 
+/// Gets the local IP address of this device
+fn get_local_ip() -> String {
+    match local_ip_address::local_ip() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => {
+            warn!("Failed to get local IP, using localhost");
+            "localhost".to_string()
+        }
+    }
+}
+
+/// Generates a QR code image for the given URL
+fn generate_qr_code(url: &str) -> Option<Image> {
+    match QrCode::new(url) {
+        Ok(code) => {
+            // Render QR code as a simple black and white image
+            let size = 250;
+            let qr_size = code.width();
+            let scale = size / qr_size;
+            let actual_size = qr_size * scale;
+
+            let mut buffer = vec![255u8; (actual_size * actual_size * 4) as usize];
+
+            for y in 0..qr_size {
+                for x in 0..qr_size {
+                    if code[(x, y)] != qrcode::Color::Light {
+                        // Draw a scaled square for each QR module
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                let px = (x * scale + dx) as usize;
+                                let py = (y * scale + dy) as usize;
+                                let idx = (py * actual_size as usize + px) * 4;
+                                if idx + 3 < buffer.len() {
+                                    buffer[idx] = 0;     // R
+                                    buffer[idx + 1] = 0; // G
+                                    buffer[idx + 2] = 0; // B
+                                    buffer[idx + 3] = 255; // A
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let pixel_buffer = SharedPixelBuffer::clone_from_slice(
+                &buffer,
+                actual_size as u32,
+                actual_size as u32,
+            );
+            Some(Image::from_rgba8(pixel_buffer))
+        }
+        Err(e) => {
+            warn!("Failed to generate QR code: {}", e);
+            None
+        }
+    }
+}
+
 pub struct GuiApp {
     config: Config,
     config_path: PathBuf,
-    client: TesmartClient,
+    client: Option<TesmartClient>,
     display_config: DisplayConfig,
 }
 
 impl GuiApp {
     pub fn new(config: Config, config_path: PathBuf, display_config: DisplayConfig) -> Self {
-        let client = TesmartClient::new(
-            &config.switch.ip_address,
-            config.switch.port,
-        );
+        let client = config.switch.ip_address.as_ref().map(|ip| {
+            TesmartClient::new(ip, config.switch.port)
+        });
 
         Self { config, config_path, client, display_config }
     }
 
     pub async fn run(self) -> Result<()> {
-        // Connect to the switch
-        info!("Connecting to TESmart switch...");
-        self.client.connect().await?;
-        info!("Connected successfully");
+        // Check if we have a switch configured
+        let switch_configured = self.client.is_some();
 
-        // Get initial active input
-        let initial_active = match self.client.get_active_input().await {
-            Ok(active) => {
-                info!("Initial active input: {}", active);
-                active as i32
+        let initial_active = if let Some(ref client) = self.client {
+            // Try to connect to the switch
+            info!("Connecting to TESmart switch...");
+            match client.connect().await {
+                Ok(_) => {
+                    info!("Connected successfully");
+                    // Get initial active input
+                    match client.get_active_input().await {
+                        Ok(active) => {
+                            info!("Initial active input: {}", active);
+                            active as i32
+                        }
+                        Err(e) => {
+                            error!("Failed to get initial active input: {}", e);
+                            0
+                        }
+                    }
+                }
+                Err(e) => {
+                    error!("Failed to connect to switch: {}", e);
+                    0
+                }
             }
-            Err(e) => {
-                error!("Failed to get initial active input: {}", e);
-                0
-            }
+        } else {
+            info!("No switch configured, showing setup screen");
+            0
         };
 
         // Create the Slint UI
@@ -82,6 +154,25 @@ impl GuiApp {
             self.display_config.width,
             self.display_config.height,
         ));
+
+        // If no switch configured, show setup screen
+        if !switch_configured {
+            ui.set_show_setup(true);
+
+            // Get local IP address
+            let local_ip = get_local_ip();
+            let config_url = format!("http://{}:8080", local_ip);
+            ui.set_config_url(config_url.as_str().into());
+
+            // Generate QR code
+            if let Some(qr_image) = generate_qr_code(&config_url) {
+                ui.set_qr_code(qr_image);
+            }
+
+            info!("Setup screen displayed. Config URL: {}", config_url);
+        } else {
+            ui.set_show_setup(false);
+        }
 
         // Convert config inputs to Slint InputButton structs with loaded images
         // Filter out disabled inputs so they don't appear in the UI
@@ -123,7 +214,7 @@ impl GuiApp {
         ui.set_input_rows(rows_model);
         ui.set_active_input(initial_active);
 
-        // Set up input click handler
+        // Set up input click handler (only if we have a client)
         let client_clone = self.client.clone();
         let ui_weak = ui.as_weak();
         ui.on_input_clicked(move |input_id| {
@@ -131,23 +222,27 @@ impl GuiApp {
             let ui = ui_weak.clone();
 
             tokio::spawn(async move {
-                info!("Input {} clicked", input_id);
+                if let Some(client) = client {
+                    info!("Input {} clicked", input_id);
 
-                match client.switch_input(input_id as u8).await {
-                    Ok(_) => {
-                        info!("Successfully switched to input {}", input_id);
+                    match client.switch_input(input_id as u8).await {
+                        Ok(_) => {
+                            info!("Successfully switched to input {}", input_id);
 
-                        // Update UI to show new active input (must be done on UI thread)
-                        let ui_handle = ui.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = ui_handle.upgrade() {
-                                ui.set_active_input(input_id);
-                            }
-                        });
+                            // Update UI to show new active input (must be done on UI thread)
+                            let ui_handle = ui.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_handle.upgrade() {
+                                    ui.set_active_input(input_id);
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            error!("Failed to switch input: {}", e);
+                        }
                     }
-                    Err(e) => {
-                        error!("Failed to switch input: {}", e);
-                    }
+                } else {
+                    warn!("Input clicked but no switch configured");
                 }
             });
         });
@@ -174,30 +269,32 @@ impl GuiApp {
                 let client = poll_client.clone();
                 let ui = poll_ui.clone();
 
-                // Spawn async task to query the switch
-                tokio::spawn(async move {
-                    debug!("Polling active input...");
-                    match client.get_active_input().await {
-                        Ok(active) => {
-                            debug!("Polled active input: {}", active);
-                            // Update UI on the event loop thread
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui_instance) = ui.upgrade() {
-                                    let current = ui_instance.get_active_input();
-                                    if current != active as i32 {
-                                        info!("Active input changed: {} -> {}", current, active);
-                                        ui_instance.set_active_input(active as i32);
-                                    } else {
-                                        debug!("Active input unchanged: {}", active);
+                // Spawn async task to query the switch (only if we have a client)
+                if let Some(client) = client {
+                    tokio::spawn(async move {
+                        debug!("Polling active input...");
+                        match client.get_active_input().await {
+                            Ok(active) => {
+                                debug!("Polled active input: {}", active);
+                                // Update UI on the event loop thread
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui_instance) = ui.upgrade() {
+                                        let current = ui_instance.get_active_input();
+                                        if current != active as i32 {
+                                            info!("Active input changed: {} -> {}", current, active);
+                                            ui_instance.set_active_input(active as i32);
+                                        } else {
+                                            debug!("Active input unchanged: {}", active);
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
+                            Err(e) => {
+                                error!("Failed to poll active input: {}", e);
+                            }
                         }
-                        Err(e) => {
-                            error!("Failed to poll active input: {}", e);
-                        }
-                    }
-                });
+                    });
+                }
             },
         );
 
@@ -285,28 +382,30 @@ impl GuiApp {
                             let client = client.clone();
                             let ui = ui.clone();
 
-                            tokio::spawn(async move {
-                                debug!("Polling active input...");
-                                match client.get_active_input().await {
-                                    Ok(active) => {
-                                        debug!("Polled active input: {}", active);
-                                        let _ = slint::invoke_from_event_loop(move || {
-                                            if let Some(ui_instance) = ui.upgrade() {
-                                                let current = ui_instance.get_active_input();
-                                                if current != active as i32 {
-                                                    info!("Active input changed: {} -> {}", current, active);
-                                                    ui_instance.set_active_input(active as i32);
-                                                } else {
-                                                    debug!("Active input unchanged: {}", active);
+                            if let Some(client) = client {
+                                tokio::spawn(async move {
+                                    debug!("Polling active input...");
+                                    match client.get_active_input().await {
+                                        Ok(active) => {
+                                            debug!("Polled active input: {}", active);
+                                            let _ = slint::invoke_from_event_loop(move || {
+                                                if let Some(ui_instance) = ui.upgrade() {
+                                                    let current = ui_instance.get_active_input();
+                                                    if current != active as i32 {
+                                                        info!("Active input changed: {} -> {}", current, active);
+                                                        ui_instance.set_active_input(active as i32);
+                                                    } else {
+                                                        debug!("Active input unchanged: {}", active);
+                                                    }
                                                 }
-                                            }
-                                        });
+                                            });
+                                        }
+                                        Err(e) => {
+                                            error!("Failed to poll active input: {}", e);
+                                        }
                                     }
-                                    Err(e) => {
-                                        error!("Failed to poll active input: {}", e);
-                                    }
-                                }
-                            });
+                                });
+                            }
                         },
                     );
                 }

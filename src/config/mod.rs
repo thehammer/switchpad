@@ -11,7 +11,7 @@ pub struct Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwitchConfig {
-    pub ip_address: String,
+    pub ip_address: Option<String>,
     pub port: u16,
     pub model: SwitchModel,
     pub polling_interval_ms: u64,
@@ -43,7 +43,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             switch: SwitchConfig {
-                ip_address: "192.168.1.240".to_string(),
+                ip_address: None,  // No default IP - user must configure
                 port: 5000,
                 model: SwitchModel::SixteenByOne,
                 polling_interval_ms: 1000,

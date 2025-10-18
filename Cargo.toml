@@ -42,5 +42,8 @@ local-ip-address = "0.5"
 # File Watching
 notify = "6.1"
 
+# QR Code Generation
+qrcode = "0.14"
+
 [build-dependencies]
 slint-build = "1.3"

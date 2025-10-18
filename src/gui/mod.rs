@@ -161,9 +161,10 @@ impl GuiApp {
 
         info!("Setting up polling timer with interval {}ms", poll_interval_ms);
 
-        // Create a shared timer handle that can be used to restart the timer
-        // We'll use a channel to communicate interval changes from the file watcher
+        // Create channels for config changes from the file watcher
+        // One for polling interval changes, one for full config reloads (images/inputs)
         let (interval_tx, interval_rx) = std::sync::mpsc::channel::<u64>();
+        let (config_tx, config_rx) = std::sync::mpsc::channel::<Config>();
 
         let timer = slint::Timer::default();
         timer.start(
@@ -242,6 +243,9 @@ impl GuiApp {
                                     // Send message to restart timer on UI thread
                                     let _ = interval_tx.send(new_interval);
                                 }
+
+                                // Send full config for input/image updates
+                                let _ = config_tx.send(new_config);
                             }
                             Err(e) => {
                                 warn!("Failed to reload config: {}", e);
@@ -305,6 +309,51 @@ impl GuiApp {
                             });
                         },
                     );
+                }
+
+                // Check if there's a new config to reload (images/inputs changed)
+                if let Ok(new_config) = config_rx.try_recv() {
+                    info!("Config changed, reloading inputs and images...");
+
+                    // Rebuild input buttons with new config
+                    let input_buttons: Vec<InputButton> = new_config.inputs.iter()
+                        .filter(|input| input.enabled)
+                        .map(|input| {
+                            let (has_image, custom_image) = if let Some(ref path) = input.image_path {
+                                if let Some(img) = load_image(Path::new(path)) {
+                                    (true, img)
+                                } else {
+                                    (false, Image::default())
+                                }
+                            } else {
+                                (false, Image::default())
+                            };
+
+                            InputButton {
+                                id: input.id as i32,
+                                label: input.label.clone().into(),
+                                enabled: input.enabled,
+                                has_image,
+                                custom_image,
+                            }
+                        })
+                        .collect();
+
+                    // Organize into rows
+                    const BUTTONS_PER_ROW: usize = 5;
+                    let input_rows: Vec<InputRow> = input_buttons
+                        .chunks(BUTTONS_PER_ROW)
+                        .map(|chunk| InputRow {
+                            buttons: ModelRc::new(VecModel::from(chunk.to_vec())),
+                        })
+                        .collect();
+
+                    // Update UI with new inputs
+                    if let Some(ui_instance) = restart_ui.upgrade() {
+                        let rows_model = ModelRc::new(VecModel::from(input_rows));
+                        ui_instance.set_input_rows(rows_model);
+                        info!("Inputs and images reloaded successfully");
+                    }
                 }
             },
         );

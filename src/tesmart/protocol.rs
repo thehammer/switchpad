@@ -67,16 +67,29 @@ impl Command {
 impl Response {
     pub fn from_bytes(bytes: &[u8]) -> Self {
         // Basic validation
-        if bytes.len() < 5 {
+        if bytes.len() < 3 {
             return Response::Error("Response too short".to_string());
         }
 
+        // Check if this is just the prefix (sometimes sent separately)
+        if bytes.len() == 3 && &bytes[0..3] == PREFIX.as_slice() {
+            // This is just a prefix, treat as acknowledgment
+            return Response::Ack;
+        }
+
+        // Check for proper prefix
         if &bytes[0..3] != PREFIX.as_slice() {
             return Response::Error("Invalid prefix".to_string());
         }
 
+        // For very short responses (like just prefix + maybe one byte), treat as Ack
+        if bytes.len() < 5 {
+            return Response::Ack;
+        }
+
+        // Check suffix if we have enough bytes
         if bytes[bytes.len() - 1] != SUFFIX {
-            return Response::Error("Invalid suffix".to_string());
+            return Response::Error(format!("Invalid suffix: expected 0x{:02X}, got 0x{:02X}", SUFFIX, bytes[bytes.len() - 1]));
         }
 
         // Parse command type
@@ -98,7 +111,11 @@ impl Response {
                 // Command acknowledgment
                 Response::Ack
             }
-            _ => Response::Error(format!("Unknown command type: 0x{:02X}", bytes[3])),
+            _ => {
+                // Unknown command type, but if we got here it has valid prefix/suffix
+                // Treat as acknowledgment
+                Response::Ack
+            }
         }
     }
 }
@@ -141,5 +158,29 @@ mod tests {
         let cmd = Command::SetBuzzer(false);
         let bytes = cmd.to_bytes();
         assert_eq!(bytes, vec![0xAA, 0xBB, 0x03, 0x02, 0x00, 0xEE]);
+    }
+
+    #[test]
+    fn test_parse_prefix_only_response() {
+        // Sometimes the switch sends just the prefix as acknowledgment
+        let bytes = vec![0xAA, 0xBB, 0x03];
+        let response = Response::from_bytes(&bytes);
+
+        match response {
+            Response::Ack => (),
+            _ => panic!("Expected Ack for prefix-only response, got {:?}", response),
+        }
+    }
+
+    #[test]
+    fn test_parse_short_response() {
+        // Test 4-byte response (prefix + 1 byte)
+        let bytes = vec![0xAA, 0xBB, 0x03, 0x01];
+        let response = Response::from_bytes(&bytes);
+
+        match response {
+            Response::Ack => (),
+            _ => panic!("Expected Ack for short response, got {:?}", response),
+        }
     }
 }

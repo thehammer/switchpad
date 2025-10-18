@@ -1,0 +1,19 @@
+[Unit]
+Description=Switchpad - TESmart HDMI Switch Controller
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/switchpad
+ExecStart=/opt/switchpad/switchpad --display touch-display-2-landscape
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Environment variables
+Environment="RUST_LOG=info"
+
+[Install]
+WantedBy=multi-user.target

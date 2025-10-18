@@ -1,0 +1,83 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use anyhow::{Context, Result};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub switch: SwitchConfig,
+    pub display: DisplayConfig,
+    pub inputs: Vec<InputConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwitchConfig {
+    pub ip_address: String,
+    pub port: u16,
+    pub model: SwitchModel,
+    pub polling_interval_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum SwitchModel {
+    #[serde(rename = "8x1")]
+    EightByOne,
+    #[serde(rename = "16x1")]
+    SixteenByOne,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplayConfig {
+    pub brightness: u8,
+    pub timeout_seconds: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InputConfig {
+    pub id: u8,
+    pub label: String,
+    pub enabled: bool,
+    pub image_path: Option<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            switch: SwitchConfig {
+                ip_address: "192.168.1.240".to_string(),
+                port: 5000,
+                model: SwitchModel::SixteenByOne,
+                polling_interval_ms: 1000,
+            },
+            display: DisplayConfig {
+                brightness: 100,
+                timeout_seconds: None,
+            },
+            inputs: (1..=16)
+                .map(|i| InputConfig {
+                    id: i,
+                    label: format!("Input {}", i),
+                    enabled: true,
+                    image_path: None,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Config {
+    pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let content = std::fs::read_to_string(&path)
+            .context("Failed to read config file")?;
+        let config: Config = toml::from_str(&content)
+            .context("Failed to parse config file")?;
+        Ok(config)
+    }
+
+    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+        let content = toml::to_string_pretty(self)
+            .context("Failed to serialize config")?;
+        std::fs::write(&path, content)
+            .context("Failed to write config file")?;
+        Ok(())
+    }
+}

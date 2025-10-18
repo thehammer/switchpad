@@ -115,6 +115,7 @@ component setup-screen inherits Rectangle {
                         font-size: 16px;
                         font-weight: 600;
                         color: #333333;
+                        horizontal-alignment: left;
                     }
 
                     HorizontalLayout {
@@ -130,6 +131,7 @@ component setup-screen inherits Rectangle {
                             font-size: 14px;
                             color: #666666;
                             wrap: word-wrap;
+                            horizontal-alignment: left;
                         }
                     }
 
@@ -146,6 +148,7 @@ component setup-screen inherits Rectangle {
                             font-size: 14px;
                             color: #666666;
                             wrap: word-wrap;
+                            horizontal-alignment: left;
                         }
                     }
 
@@ -162,6 +165,7 @@ component setup-screen inherits Rectangle {
                             font-size: 14px;
                             color: #666666;
                             wrap: word-wrap;
+                            horizontal-alignment: left;
                         }
                     }
                 }
@@ -175,14 +179,18 @@ component setup-screen inherits Rectangle {
                     width: 200px;
                     height: 200px;
 
-                    VerticalLayout {
+                    HorizontalLayout {
                         alignment: center;
 
-                        Image {
-                            source: qr-code;
-                            width: 180px;
-                            height: 180px;
-                            image-fit: contain;
+                        VerticalLayout {
+                            alignment: center;
+
+                            Image {
+                                source: qr-code;
+                                width: 180px;
+                                height: 180px;
+                                image-fit: contain;
+                            }
                         }
                     }
                 }

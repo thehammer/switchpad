@@ -582,8 +582,8 @@
 
                 if (result.success) {
                     showMessage(`Image uploaded for Input ${inputId}`, 'success');
-                    // Reload config to show the new image
-                    await loadConfig();
+                    // Update just the image preview without reloading the entire form
+                    updateImagePreview(inputId, result.image_path);
                 } else {
                     showMessage(`Upload failed: ${result.message}`, 'error');
                 }
@@ -611,13 +611,51 @@
 
                 if (result.success) {
                     showMessage(`Image removed for Input ${inputId}`, 'success');
-                    // Reload config to update the UI
-                    await loadConfig();
+                    // Update just the image preview without reloading the entire form
+                    updateImagePreview(inputId, null);
                 } else {
                     showMessage(`Delete failed: ${result.message}`, 'error');
                 }
             } catch (error) {
                 showMessage('Delete error: ' + error.message, 'error');
+            }
+        }
+
+        function updateImagePreview(inputId, imagePath) {
+            // Find the input card
+            const cards = document.querySelectorAll('.input-card');
+            for (const card of cards) {
+                const h3 = card.querySelector('h3');
+                if (h3 && h3.textContent === `Input ${inputId}`) {
+                    const container = card.querySelector('.image-container');
+                    const buttonContainer = container.parentElement;
+
+                    if (imagePath) {
+                        // Show image preview
+                        container.innerHTML = `<img src="${imagePath}" alt="Input ${inputId}" class="image-preview">`;
+
+                        // Add remove button if it doesn't exist
+                        let removeBtn = buttonContainer.querySelector('.btn-remove-image');
+                        if (!removeBtn) {
+                            removeBtn = document.createElement('button');
+                            removeBtn.type = 'button';
+                            removeBtn.className = 'btn-remove-image';
+                            removeBtn.onclick = () => deleteImage(inputId);
+                            removeBtn.textContent = 'Remove Image';
+                            buttonContainer.appendChild(removeBtn);
+                        }
+                    } else {
+                        // Show placeholder
+                        container.innerHTML = '<div class="image-placeholder">No image</div>';
+
+                        // Remove the remove button if it exists
+                        const removeBtn = buttonContainer.querySelector('.btn-remove-image');
+                        if (removeBtn) {
+                            removeBtn.remove();
+                        }
+                    }
+                    break;
+                }
             }
         }
 

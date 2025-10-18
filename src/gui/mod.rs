@@ -4,6 +4,8 @@ use anyhow::Result;
 use notify::{Watcher, RecursiveMode, Event, EventKind};
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::RwLock;
 use tracing::{debug, error, info, warn};
 use qrcode::QrCode;
 
@@ -250,7 +252,8 @@ impl GuiApp {
         // Start polling for active input state in background
         // We need to use a Slint timer instead of tokio::spawn because the UI event loop
         // needs to be running for weak references to work
-        let poll_client = self.client.clone();
+        // Wrap client in Arc<RwLock> so we can update it when config changes
+        let poll_client = Arc::new(RwLock::new(self.client.clone()));
         let poll_ui = ui.as_weak();
         let poll_interval_ms = self.config.switch.polling_interval_ms;
 
@@ -261,17 +264,23 @@ impl GuiApp {
         let (interval_tx, interval_rx) = std::sync::mpsc::channel::<u64>();
         let (config_tx, config_rx) = std::sync::mpsc::channel::<Config>();
 
+        // Clone poll_client for various uses before moving into closures
+        let poll_client_for_timer = poll_client.clone();
+        let poll_client_for_update = poll_client.clone();
+        let poll_client_for_watcher = poll_client;
+
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(poll_interval_ms),
             move || {
-                let client = poll_client.clone();
+                let client_lock = poll_client_for_timer.clone();
                 let ui = poll_ui.clone();
 
                 // Spawn async task to query the switch (only if we have a client)
-                if let Some(client) = client {
-                    tokio::spawn(async move {
+                tokio::spawn(async move {
+                    let client_opt = client_lock.read().await;
+                    if let Some(ref client) = *client_opt {
                         debug!("Polling active input...");
                         match client.get_active_input().await {
                             Ok(active) => {
@@ -293,8 +302,8 @@ impl GuiApp {
                                 error!("Failed to poll active input: {}", e);
                             }
                         }
-                    });
-                }
+                    }
+                });
             },
         );
 
@@ -359,7 +368,7 @@ impl GuiApp {
 
         // Check for interval updates using a fast Slint timer on the UI thread
         let update_timer = slint::Timer::default();
-        let restart_client = self.client.clone();
+        let restart_client = poll_client_for_update.clone();
         let restart_ui = ui.as_weak();
 
         update_timer.start(
@@ -371,7 +380,7 @@ impl GuiApp {
                     info!("Restarting polling timer with interval {}ms", new_interval);
 
                     // Restart the polling timer with new interval
-                    let client = restart_client.clone();
+                    let client_lock = restart_client.clone();
                     let ui = restart_ui.clone();
 
                     timer.stop();
@@ -379,11 +388,12 @@ impl GuiApp {
                         slint::TimerMode::Repeated,
                         std::time::Duration::from_millis(new_interval),
                         move || {
-                            let client = client.clone();
+                            let client_lock = client_lock.clone();
                             let ui = ui.clone();
 
-                            if let Some(client) = client {
-                                tokio::spawn(async move {
+                            tokio::spawn(async move {
+                                let client_opt = client_lock.read().await;
+                                if let Some(ref client) = *client_opt {
                                     debug!("Polling active input...");
                                     match client.get_active_input().await {
                                         Ok(active) => {
@@ -404,8 +414,8 @@ impl GuiApp {
                                             error!("Failed to poll active input: {}", e);
                                         }
                                     }
-                                });
-                            }
+                                }
+                            });
                         },
                     );
                 }
@@ -413,6 +423,32 @@ impl GuiApp {
                 // Check if there's a new config to reload (images/inputs changed)
                 if let Ok(new_config) = config_rx.try_recv() {
                     info!("Config changed, reloading inputs and images...");
+
+                    // Check if switch IP was just configured
+                    let switch_now_configured = new_config.switch.ip_address.is_some();
+
+                    // If switch was just configured, create and connect client
+                    if switch_now_configured {
+                        let client_lock = poll_client_for_watcher.clone();
+                        let ip = new_config.switch.ip_address.clone().unwrap();
+                        let port = new_config.switch.port;
+
+                        tokio::spawn(async move {
+                            info!("Creating new client for {}:{}", ip, port);
+                            let new_client = TesmartClient::new(&ip, port);
+
+                            match new_client.connect().await {
+                                Ok(_) => {
+                                    info!("Successfully connected to switch");
+                                    let mut client_guard = client_lock.write().await;
+                                    *client_guard = Some(new_client);
+                                }
+                                Err(e) => {
+                                    error!("Failed to connect to switch: {}", e);
+                                }
+                            }
+                        });
+                    }
 
                     // Rebuild input buttons with new config
                     let input_buttons: Vec<InputButton> = new_config.inputs.iter()
@@ -449,6 +485,12 @@ impl GuiApp {
 
                     // Update UI with new inputs
                     if let Some(ui_instance) = restart_ui.upgrade() {
+                        // If switch was just configured, hide setup screen
+                        if switch_now_configured {
+                            info!("Switch IP configured, hiding setup screen");
+                            ui_instance.set_show_setup(false);
+                        }
+
                         let rows_model = ModelRc::new(VecModel::from(input_rows));
                         ui_instance.set_input_rows(rows_model);
                         info!("Inputs and images reloaded successfully");

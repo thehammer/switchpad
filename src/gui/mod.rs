@@ -8,6 +8,13 @@ use tracing::{debug, error, info, warn};
 
 slint::include_modules!();
 
+/// Display configuration for window dimensions
+#[derive(Debug, Clone, Copy)]
+pub struct DisplayConfig {
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Loads an image from a file path and converts it to a Slint Image
 fn load_image(path: &Path) -> Option<Image> {
     if !path.exists() {
@@ -36,16 +43,17 @@ pub struct GuiApp {
     config: Config,
     config_path: PathBuf,
     client: TesmartClient,
+    display_config: DisplayConfig,
 }
 
 impl GuiApp {
-    pub fn new(config: Config, config_path: PathBuf) -> Self {
+    pub fn new(config: Config, config_path: PathBuf, display_config: DisplayConfig) -> Self {
         let client = TesmartClient::new(
             &config.switch.ip_address,
             config.switch.port,
         );
 
-        Self { config, config_path, client }
+        Self { config, config_path, client, display_config }
     }
 
     pub async fn run(self) -> Result<()> {
@@ -69,8 +77,16 @@ impl GuiApp {
         // Create the Slint UI
         let ui = MainWindow::new()?;
 
+        // Set window size based on display configuration
+        ui.window().set_size(slint::PhysicalSize::new(
+            self.display_config.width,
+            self.display_config.height,
+        ));
+
         // Convert config inputs to Slint InputButton structs with loaded images
+        // Filter out disabled inputs so they don't appear in the UI
         let input_buttons: Vec<InputButton> = self.config.inputs.iter()
+            .filter(|input| input.enabled)  // Only show enabled inputs
             .map(|input| {
                 let (has_image, custom_image) = if let Some(ref path) = input.image_path {
                     if let Some(img) = load_image(Path::new(path)) {
@@ -92,8 +108,19 @@ impl GuiApp {
             })
             .collect();
 
-        let inputs_model = ModelRc::new(VecModel::from(input_buttons));
-        ui.set_inputs(inputs_model);
+        // Organize inputs into rows for a nice grid layout
+        // 5 buttons fits well on 1280px displays (5 × 150px = 750px + spacing)
+        // 4 buttons fits well on 800px displays (4 × 150px = 600px + spacing)
+        const BUTTONS_PER_ROW: usize = 5;
+        let input_rows: Vec<InputRow> = input_buttons
+            .chunks(BUTTONS_PER_ROW)
+            .map(|chunk| InputRow {
+                buttons: ModelRc::new(VecModel::from(chunk.to_vec())),
+            })
+            .collect();
+
+        let rows_model = ModelRc::new(VecModel::from(input_rows));
+        ui.set_input_rows(rows_model);
         ui.set_active_input(initial_active);
 
         // Set up input click handler

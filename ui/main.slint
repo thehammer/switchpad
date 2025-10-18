@@ -9,6 +9,10 @@ export struct InputButton {
     custom-image: image,
 }
 
+export struct InputRow {
+    buttons: [InputButton],
+}
+
 component input-button inherits Rectangle {
     in property <InputButton> input;
     in property <int> active-input;
@@ -16,8 +20,10 @@ component input-button inherits Rectangle {
     callback clicked(int);
 
     min-width: 150px;
-    min-height: 100px;
-    background: input.enabled ? (active-input == input.id ? #4CAF50 : #2196F3) : #cccccc;
+    min-height: 130px;
+    background: transparent;
+    border-width: active-input == input.id ? 3px : 1px;
+    border-color: active-input == input.id ? #333333 : #cccccc;
     border-radius: 8px;
 
     TouchArea {
@@ -33,18 +39,18 @@ component input-button inherits Rectangle {
             alignment: center;
             spacing: 5px;
 
-            // Show image if available
+            // Show image if available - large size to fill button
             if input.has-image: Image {
                 source: input.custom-image;
-                width: 80px;
-                height: 80px;
+                width: 130px;
+                height: 130px;
                 image-fit: contain;
             }
 
             Text {
                 text: input.label;
                 font-size: input.has-image ? 14px : 18px;
-                color: input.enabled ? #ffffff : #666666;
+                color: #333333;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -53,7 +59,7 @@ component input-button inherits Rectangle {
             if !input.has-image: Text {
                 text: "#" + input.id;
                 font-size: 12px;
-                color: input.enabled ? #e0e0e0 : #999999;
+                color: #666666;
                 horizontal-alignment: center;
             }
         }
@@ -64,140 +70,32 @@ export component MainWindow inherits Window {
     title: "Switchpad";
     preferred-width: 800px;
     preferred-height: 480px;
+    min-width: 320px;
+    min-height: 240px;
 
     // Properties
-    in property <[InputButton]> inputs: [
-        { id: 1, label: "Input 1", enabled: true },
-        { id: 2, label: "Input 2", enabled: true },
-        { id: 3, label: "Input 3", enabled: true },
-        { id: 4, label: "Input 4", enabled: true },
-        { id: 5, label: "Input 5", enabled: true },
-        { id: 6, label: "Input 6", enabled: true },
-        { id: 7, label: "Input 7", enabled: true },
-        { id: 8, label: "Input 8", enabled: true },
-        { id: 9, label: "Input 9", enabled: true },
-        { id: 10, label: "Input 10", enabled: true },
-        { id: 11, label: "Input 11", enabled: true },
-        { id: 12, label: "Input 12", enabled: true },
-        { id: 13, label: "Input 13", enabled: true },
-        { id: 14, label: "Input 14", enabled: true },
-        { id: 15, label: "Input 15", enabled: true },
-        { id: 16, label: "Input 16", enabled: true },
-    ];
+    in property <[InputRow]> input-rows: [];
 
     in-out property <int> active-input: 0;
 
     // Callbacks
     callback input-clicked(int);
 
-    VerticalBox {
-        padding: 20px;
-        spacing: 10px;
-
-        // Header
-        HorizontalBox {
-            alignment: center;
-            Text {
-                text: "TESmart HDMI Switch";
-                font-size: 24px;
-                font-weight: 700;
-                horizontal-alignment: center;
-            }
-        }
-
-        // Active input display
-        if active-input > 0: HorizontalBox {
-            alignment: center;
-            Text {
-                text: "Active: Input " + active-input;
-                font-size: 16px;
-                color: #00aa00;
-                horizontal-alignment: center;
-            }
-        }
-
-        // Input grid (4x4 layout for 16 inputs)
-        // Using nested HorizontalBox layout since GridBox doesn't support for loops
-        VerticalBox {
+    // Input grid - fills entire window
+    Flickable {
+        VerticalLayout {
             spacing: 10px;
+            padding: 10px;
 
-            // Row 1
-            HorizontalBox {
+            for row in input-rows: HorizontalLayout {
                 spacing: 10px;
-                for input in [inputs[0], inputs[1], inputs[2], inputs[3]]: input-button {
-                    input: input;
+                alignment: center;
+
+                for button in row.buttons: input-button {
+                    input: button;
                     active-input: root.active-input;
                     clicked(id) => { root.input-clicked(id); }
                 }
-            }
-
-            // Row 2
-            HorizontalBox {
-                spacing: 10px;
-                for input in [inputs[4], inputs[5], inputs[6], inputs[7]]: input-button {
-                    input: input;
-                    active-input: root.active-input;
-                    clicked(id) => { root.input-clicked(id); }
-                }
-            }
-
-            // Row 3
-            HorizontalBox {
-                spacing: 10px;
-                for input in [inputs[8], inputs[9], inputs[10], inputs[11]]: input-button {
-                    input: input;
-                    active-input: root.active-input;
-                    clicked(id) => { root.input-clicked(id); }
-                }
-            }
-
-            // Row 4
-            HorizontalBox {
-                spacing: 10px;
-                for input in [inputs[12], inputs[13], inputs[14], inputs[15]]: input-button {
-                    input: input;
-                    active-input: root.active-input;
-                    clicked(id) => { root.input-clicked(id); }
-                }
-            }
-        }
-
-        // Footer info
-        HorizontalBox {
-            alignment: center;
-            spacing: 10px;
-
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                background: #4CAF50;
-                border-radius: 4px;
-            }
-            Text {
-                text: "Active";
-                font-size: 12px;
-            }
-
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                background: #2196F3;
-                border-radius: 4px;
-            }
-            Text {
-                text: "Available";
-                font-size: 12px;
-            }
-
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                background: #cccccc;
-                border-radius: 4px;
-            }
-            Text {
-                text: "Disabled";
-                font-size: 12px;
             }
         }
     }

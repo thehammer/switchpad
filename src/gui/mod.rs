@@ -1,24 +1,27 @@
 use crate::config::Config;
 use crate::tesmart::TesmartClient;
 use anyhow::Result;
+use notify::{Watcher, RecursiveMode, Event, EventKind};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use tracing::{debug, error, info};
+use std::path::PathBuf;
+use tracing::{debug, error, info, warn};
 
 slint::include_modules!();
 
 pub struct GuiApp {
     config: Config,
+    config_path: PathBuf,
     client: TesmartClient,
 }
 
 impl GuiApp {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, config_path: PathBuf) -> Self {
         let client = TesmartClient::new(
             &config.switch.ip_address,
             config.switch.port,
         );
 
-        Self { config, client }
+        Self { config, config_path, client }
     }
 
     pub async fn run(self) -> Result<()> {
@@ -93,6 +96,10 @@ impl GuiApp {
 
         info!("Setting up polling timer with interval {}ms", poll_interval_ms);
 
+        // Create a shared timer handle that can be used to restart the timer
+        // We'll use a channel to communicate interval changes from the file watcher
+        let (interval_tx, interval_rx) = std::sync::mpsc::channel::<u64>();
+
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -125,6 +132,115 @@ impl GuiApp {
                         }
                     }
                 });
+            },
+        );
+
+        // Watch config file for changes and update polling interval dynamically
+        let config_path = self.config_path.clone();
+
+        std::thread::spawn(move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+
+            let mut watcher = match notify::recommended_watcher(tx) {
+                Ok(w) => w,
+                Err(e) => {
+                    error!("Failed to create config file watcher: {}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = watcher.watch(&config_path, RecursiveMode::NonRecursive) {
+                error!("Failed to watch config file: {}", e);
+                return;
+            }
+
+            info!("Watching config file for changes: {:?}", config_path);
+
+            let mut current_interval = poll_interval_ms;
+
+            for res in rx {
+                match res {
+                    Ok(Event { kind: EventKind::Modify(_), .. }) => {
+                        info!("Config file changed, reloading...");
+
+                        // Small delay to ensure file write is complete
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+
+                        match Config::load(&config_path) {
+                            Ok(new_config) => {
+                                let new_interval = new_config.switch.polling_interval_ms;
+
+                                if new_interval != current_interval {
+                                    info!("Polling interval changed: {}ms -> {}ms", current_interval, new_interval);
+                                    current_interval = new_interval;
+
+                                    // Send message to restart timer on UI thread
+                                    let _ = interval_tx.send(new_interval);
+                                }
+                            }
+                            Err(e) => {
+                                warn!("Failed to reload config: {}", e);
+                            }
+                        }
+                    }
+                    Ok(_) => {} // Ignore other event types
+                    Err(e) => {
+                        error!("Config file watch error: {}", e);
+                    }
+                }
+            }
+        });
+
+        // Check for interval updates using a fast Slint timer on the UI thread
+        let update_timer = slint::Timer::default();
+        let restart_client = self.client.clone();
+        let restart_ui = ui.as_weak();
+
+        update_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(100),
+            move || {
+                // Check if there's a new interval to apply
+                if let Ok(new_interval) = interval_rx.try_recv() {
+                    info!("Restarting polling timer with interval {}ms", new_interval);
+
+                    // Restart the polling timer with new interval
+                    let client = restart_client.clone();
+                    let ui = restart_ui.clone();
+
+                    timer.stop();
+                    timer.start(
+                        slint::TimerMode::Repeated,
+                        std::time::Duration::from_millis(new_interval),
+                        move || {
+                            let client = client.clone();
+                            let ui = ui.clone();
+
+                            tokio::spawn(async move {
+                                debug!("Polling active input...");
+                                match client.get_active_input().await {
+                                    Ok(active) => {
+                                        debug!("Polled active input: {}", active);
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui_instance) = ui.upgrade() {
+                                                let current = ui_instance.get_active_input();
+                                                if current != active as i32 {
+                                                    info!("Active input changed: {} -> {}", current, active);
+                                                    ui_instance.set_active_input(active as i32);
+                                                } else {
+                                                    debug!("Active input unchanged: {}", active);
+                                                }
+                                            }
+                                        });
+                                    }
+                                    Err(e) => {
+                                        error!("Failed to poll active input: {}", e);
+                                    }
+                                }
+                            });
+                        },
+                    );
+                }
             },
         );
 

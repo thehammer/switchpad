@@ -36,8 +36,9 @@ async fn main() -> Result<()> {
 
     // Start web server in background
     let web_config = config.clone();
+    let web_config_path = config_path.clone();
     tokio::spawn(async move {
-        if let Err(e) = start_web_server(web_config, 8080).await {
+        if let Err(e) = start_web_server(web_config, web_config_path, 8080).await {
             tracing::error!("Web server error: {}", e);
         }
     });
@@ -45,7 +46,7 @@ async fn main() -> Result<()> {
     // Start GUI application
     info!("Starting GUI application");
     let gui_config = config.read().await.clone();
-    let app = GuiApp::new(gui_config);
+    let app = GuiApp::new(gui_config, config_path.clone());
     app.run().await?;
 
     Ok(())

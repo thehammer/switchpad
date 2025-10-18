@@ -65,11 +65,18 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Minimum allowed polling interval in milliseconds to avoid network warnings
+    pub const MIN_POLLING_INTERVAL_MS: u64 = 500;
+
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let content = std::fs::read_to_string(&path)
             .context("Failed to read config file")?;
-        let config: Config = toml::from_str(&content)
+        let mut config: Config = toml::from_str(&content)
             .context("Failed to parse config file")?;
+
+        // Validate and enforce minimum polling interval
+        config.validate_and_fix();
+
         Ok(config)
     }
 
@@ -79,5 +86,18 @@ impl Config {
         std::fs::write(&path, content)
             .context("Failed to write config file")?;
         Ok(())
+    }
+
+    /// Validates config and fixes any invalid values
+    pub fn validate_and_fix(&mut self) {
+        // Enforce minimum polling interval
+        if self.switch.polling_interval_ms < Self::MIN_POLLING_INTERVAL_MS {
+            tracing::warn!(
+                "Polling interval {}ms is below minimum {}ms, adjusting to minimum",
+                self.switch.polling_interval_ms,
+                Self::MIN_POLLING_INTERVAL_MS
+            );
+            self.switch.polling_interval_ms = Self::MIN_POLLING_INTERVAL_MS;
+        }
     }
 }

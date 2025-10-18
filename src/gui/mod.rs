@@ -2,11 +2,35 @@ use crate::config::Config;
 use crate::tesmart::TesmartClient;
 use anyhow::Result;
 use notify::{Watcher, RecursiveMode, Event, EventKind};
-use slint::{ComponentHandle, ModelRc, VecModel};
-use std::path::PathBuf;
+use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use std::path::{Path, PathBuf};
 use tracing::{debug, error, info, warn};
 
 slint::include_modules!();
+
+/// Loads an image from a file path and converts it to a Slint Image
+fn load_image(path: &Path) -> Option<Image> {
+    if !path.exists() {
+        return None;
+    }
+
+    match image::open(path) {
+        Ok(img) => {
+            let img = img.to_rgba8();
+            let (width, height) = img.dimensions();
+            let buffer = SharedPixelBuffer::clone_from_slice(
+                img.as_raw(),
+                width,
+                height,
+            );
+            Some(Image::from_rgba8(buffer))
+        }
+        Err(e) => {
+            warn!("Failed to load image {:?}: {}", path, e);
+            None
+        }
+    }
+}
 
 pub struct GuiApp {
     config: Config,
@@ -45,13 +69,26 @@ impl GuiApp {
         // Create the Slint UI
         let ui = MainWindow::new()?;
 
-        // Convert config inputs to Slint InputButton structs
-        // Note: Images are stored but not displayed in GUI yet (future enhancement)
+        // Convert config inputs to Slint InputButton structs with loaded images
         let input_buttons: Vec<InputButton> = self.config.inputs.iter()
-            .map(|input| InputButton {
-                id: input.id as i32,
-                label: input.label.clone().into(),
-                enabled: input.enabled,
+            .map(|input| {
+                let (has_image, custom_image) = if let Some(ref path) = input.image_path {
+                    if let Some(img) = load_image(Path::new(path)) {
+                        (true, img)
+                    } else {
+                        (false, Image::default())
+                    }
+                } else {
+                    (false, Image::default())
+                };
+
+                InputButton {
+                    id: input.id as i32,
+                    label: input.label.clone().into(),
+                    enabled: input.enabled,
+                    has_image,
+                    custom_image,
+                }
             })
             .collect();
 

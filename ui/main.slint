@@ -5,6 +5,8 @@ export struct InputButton {
     id: int,
     label: string,
     enabled: bool,
+    has-image: bool,
+    custom-image: image,
 }
 
 component input-button inherits Rectangle {
@@ -31,15 +33,24 @@ component input-button inherits Rectangle {
             alignment: center;
             spacing: 5px;
 
+            // Show image if available
+            if input.has-image: Image {
+                source: input.custom-image;
+                width: 80px;
+                height: 80px;
+                image-fit: contain;
+            }
+
             Text {
                 text: input.label;
-                font-size: 18px;
+                font-size: input.has-image ? 14px : 18px;
                 color: input.enabled ? #ffffff : #666666;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
 
-            Text {
+            // Only show ID number if no image
+            if !input.has-image: Text {
                 text: "#" + input.id;
                 font-size: 12px;
                 color: input.enabled ? #e0e0e0 : #999999;

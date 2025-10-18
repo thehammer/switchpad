@@ -269,6 +269,11 @@ impl GuiApp {
         let poll_client_for_update = poll_client.clone();
         let poll_client_for_watcher = poll_client;
 
+        // Track consecutive failures and poll counter for exponential backoff
+        // Shared between timer closure using Arc<Mutex>
+        let backoff_state = Arc::new(std::sync::Mutex::new((0u32, 0u32))); // (failures, poll_count)
+        let backoff_for_timer = backoff_state.clone();
+
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -276,15 +281,55 @@ impl GuiApp {
             move || {
                 let client_lock = poll_client_for_timer.clone();
                 let ui = poll_ui.clone();
+                let backoff = backoff_for_timer.clone();
 
                 // Spawn async task to query the switch (only if we have a client)
                 tokio::spawn(async move {
                     let client_opt = client_lock.read().await;
                     if let Some(ref client) = *client_opt {
+                        // Check if we should skip this poll due to backoff
+                        let should_skip = {
+                            let mut state = backoff.lock().unwrap();
+                            let (failures, poll_count) = *state;
+                            state.1 += 1; // Increment poll counter
+
+                            if failures > 0 {
+                                // Exponential backoff: only poll every 2^failures attempts
+                                // failures=1: poll every 2 attempts (1s delay at 500ms interval)
+                                // failures=2: poll every 4 attempts (2s delay)
+                                // failures=3: poll every 8 attempts (4s delay)
+                                // failures=5+: poll every 32 attempts (16s delay max)
+                                let backoff_interval = 2u32.pow(failures.min(5));
+                                let skip = poll_count % backoff_interval != 0;
+                                if skip {
+                                    debug!("Skipping poll due to backoff (failure level {}, next poll in {}ms)",
+                                           failures, (backoff_interval - (poll_count % backoff_interval)) * poll_interval_ms as u32);
+                                }
+                                skip
+                            } else {
+                                false
+                            }
+                        };
+
+                        if should_skip {
+                            return;
+                        }
+
                         debug!("Polling active input...");
                         match client.get_active_input().await {
                             Ok(active) => {
                                 debug!("Polled active input: {}", active);
+
+                                // Reset failure counter on success
+                                {
+                                    let mut state = backoff.lock().unwrap();
+                                    if state.0 > 0 {
+                                        info!("Connection recovered after {} failures, resetting backoff", state.0);
+                                        state.0 = 0;
+                                        state.1 = 0;
+                                    }
+                                }
+
                                 // Update UI on the event loop thread
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(ui_instance) = ui.upgrade() {
@@ -299,7 +344,12 @@ impl GuiApp {
                                 });
                             }
                             Err(e) => {
-                                error!("Failed to poll active input: {}", e);
+                                // Increment failure counter
+                                let mut state = backoff.lock().unwrap();
+                                state.0 += 1;
+                                let backoff_interval = 2u32.pow(state.0.min(5));
+                                warn!("Failed to poll active input (consecutive failure {}, will poll every {}ms): {}",
+                                      state.0, backoff_interval * poll_interval_ms as u32, e);
                             }
                         }
                     }
@@ -369,6 +419,7 @@ impl GuiApp {
         // Check for interval updates using a fast Slint timer on the UI thread
         let update_timer = slint::Timer::default();
         let restart_client = poll_client_for_update.clone();
+        let restart_backoff = backoff_state.clone();
         let restart_ui = ui.as_weak();
 
         update_timer.start(
@@ -381,6 +432,7 @@ impl GuiApp {
 
                     // Restart the polling timer with new interval
                     let client_lock = restart_client.clone();
+                    let backoff = restart_backoff.clone();
                     let ui = restart_ui.clone();
 
                     timer.stop();
@@ -389,15 +441,50 @@ impl GuiApp {
                         std::time::Duration::from_millis(new_interval),
                         move || {
                             let client_lock = client_lock.clone();
+                            let backoff = backoff.clone();
                             let ui = ui.clone();
 
                             tokio::spawn(async move {
                                 let client_opt = client_lock.read().await;
                                 if let Some(ref client) = *client_opt {
+                                    // Check if we should skip this poll due to backoff
+                                    let should_skip = {
+                                        let mut state = backoff.lock().unwrap();
+                                        let (failures, poll_count) = *state;
+                                        state.1 += 1;
+
+                                        if failures > 0 {
+                                            let backoff_interval = 2u32.pow(failures.min(5));
+                                            let skip = poll_count % backoff_interval != 0;
+                                            if skip {
+                                                debug!("Skipping poll due to backoff (failure level {}, next poll in {}ms)",
+                                                       failures, (backoff_interval - (poll_count % backoff_interval)) * new_interval as u32);
+                                            }
+                                            skip
+                                        } else {
+                                            false
+                                        }
+                                    };
+
+                                    if should_skip {
+                                        return;
+                                    }
+
                                     debug!("Polling active input...");
                                     match client.get_active_input().await {
                                         Ok(active) => {
                                             debug!("Polled active input: {}", active);
+
+                                            // Reset failure counter on success
+                                            {
+                                                let mut state = backoff.lock().unwrap();
+                                                if state.0 > 0 {
+                                                    info!("Connection recovered after {} failures, resetting backoff", state.0);
+                                                    state.0 = 0;
+                                                    state.1 = 0;
+                                                }
+                                            }
+
                                             let _ = slint::invoke_from_event_loop(move || {
                                                 if let Some(ui_instance) = ui.upgrade() {
                                                     let current = ui_instance.get_active_input();
@@ -411,7 +498,12 @@ impl GuiApp {
                                             });
                                         }
                                         Err(e) => {
-                                            error!("Failed to poll active input: {}", e);
+                                            // Increment failure counter
+                                            let mut state = backoff.lock().unwrap();
+                                            state.0 += 1;
+                                            let backoff_interval = 2u32.pow(state.0.min(5));
+                                            warn!("Failed to poll active input (consecutive failure {}, will poll every {}ms): {}",
+                                                  state.0, backoff_interval * new_interval as u32, e);
                                         }
                                     }
                                 }

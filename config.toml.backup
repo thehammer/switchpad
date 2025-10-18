@@ -2,103 +2,87 @@
 ip_address = "192.168.1.240"
 port = 5000
 model = "16x1"
-polling_interval_ms = 500
+polling_interval_ms = 1000
 
 [display]
 brightness = 100
-timeout_seconds = 300
 
 [[inputs]]
 id = 1
-label = ""
-enabled = false
+label = "Input 1"
+enabled = true
 
 [[inputs]]
 id = 2
-label = "Alienware Alpha"
+label = "Input 2"
 enabled = true
-image_path = "assets/images/input-2.png"
 
 [[inputs]]
 id = 3
-label = "XBOX 360"
+label = "Input 3"
 enabled = true
-image_path = "assets/images/input-3.png"
 
 [[inputs]]
 id = 4
-label = "PlayStation 3"
+label = "Input 4"
 enabled = true
-image_path = "assets/images/input-4.png"
 
 [[inputs]]
 id = 5
-label = "XBOX One X"
+label = "Input 5"
 enabled = true
-image_path = "assets/images/input-5.png"
 
 [[inputs]]
 id = 6
-label = "PlayStation 4 Pro"
+label = "Input 6"
 enabled = true
-image_path = "assets/images/input-6.png"
 
 [[inputs]]
 id = 7
-label = "Switch"
+label = "Input 7"
 enabled = true
-image_path = "assets/images/input-7.png"
 
 [[inputs]]
 id = 8
-label = "Wii U"
+label = "Input 8"
 enabled = true
-image_path = "assets/images/input-8.png"
 
 [[inputs]]
 id = 9
-label = "Wii"
+label = "Input 9"
 enabled = true
-image_path = "assets/images/input-9.png"
 
 [[inputs]]
 id = 10
-label = "PlayStation TV"
+label = "Input 10"
 enabled = true
-image_path = "assets/images/input-10.png"
 
 [[inputs]]
 id = 11
-label = "SteamLink"
+label = "Input 11"
 enabled = true
-image_path = "assets/images/input-11.png"
 
 [[inputs]]
 id = 12
-label = "XBOX Series X"
+label = "Input 12"
 enabled = true
-image_path = "assets/images/input-12.png"
 
 [[inputs]]
 id = 13
-label = "PlayStation 5"
+label = "Input 13"
 enabled = true
-image_path = "assets/images/input-13.png"
 
 [[inputs]]
 id = 14
-label = "RetroTink 4K"
+label = "Input 14"
 enabled = true
-image_path = "assets/images/input-14.png"
 
 [[inputs]]
 id = 15
-label = "Tokyo"
+label = "Input 15"
 enabled = true
-image_path = "assets/images/input-15.png"
 
 [[inputs]]
 id = 16
-label = "Apple TV"
+label = "Input 16"
 enabled = true
-image_path = "assets/images/input-16.png"

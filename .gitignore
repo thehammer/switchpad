@@ -5,8 +5,10 @@ Cargo.lock
 # Configuration
 config.toml
 
-# Images
-images/
+# User-uploaded images
+assets/images/*.png
+assets/images/*.jpg
+assets/images/*.jpeg
 
 # IDE
 .vscode/

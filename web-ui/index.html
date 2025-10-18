@@ -151,6 +151,52 @@
             background: #F57C00;
         }
 
+        .btn-upload {
+            background: #2196F3;
+            color: white;
+            margin-top: 10px;
+            margin-right: 10px;
+        }
+
+        .btn-upload:hover {
+            background: #1976D2;
+        }
+
+        .btn-remove-image {
+            background: #f44336;
+            color: white;
+            margin-top: 10px;
+        }
+
+        .btn-remove-image:hover {
+            background: #d32f2f;
+        }
+
+        .image-container {
+            margin-top: 10px;
+            margin-bottom: 10px;
+        }
+
+        .image-preview {
+            max-width: 100%;
+            max-height: 200px;
+            border-radius: 4px;
+            border: 2px solid #ddd;
+        }
+
+        .image-placeholder {
+            width: 100%;
+            height: 100px;
+            background: #f0f0f0;
+            border: 2px dashed #ccc;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #999;
+            font-style: italic;
+        }
+
         .message {
             padding: 12px;
             border-radius: 4px;
@@ -334,6 +380,15 @@
             config.inputs.forEach(input => {
                 const card = document.createElement('div');
                 card.className = 'input-card';
+
+                const imagePreview = input.image_path
+                    ? `<img src="${input.image_path}" alt="Input ${input.id}" class="image-preview">`
+                    : '<div class="image-placeholder">No image</div>';
+
+                const imageButton = input.image_path
+                    ? `<button type="button" class="btn-remove-image" onclick="deleteImage(${input.id})">Remove Image</button>`
+                    : '';
+
                 card.innerHTML = `
                     <h3>Input ${input.id}</h3>
                     <div class="form-group">
@@ -343,6 +398,15 @@
                     <div class="form-group checkbox-group">
                         <input type="checkbox" data-input-id="${input.id}" data-field="enabled" ${input.enabled ? 'checked' : ''}>
                         <label>Enabled</label>
+                    </div>
+                    <div class="form-group">
+                        <label>Custom Image</label>
+                        <div class="image-container">
+                            ${imagePreview}
+                        </div>
+                        <input type="file" id="image-${input.id}" accept="image/png,image/jpeg,image/jpg" onchange="uploadImage(${input.id})" style="display: none;">
+                        <button type="button" class="btn-upload" onclick="document.getElementById('image-${input.id}').click()">Choose Image</button>
+                        ${imageButton}
                     </div>
                 `;
                 container.appendChild(card);
@@ -481,6 +545,80 @@
             }
 
             showMessage('Switch settings updated. Click "Save Configuration" to persist changes.', 'success');
+        }
+
+        async function uploadImage(inputId) {
+            const fileInput = document.getElementById(`image-${inputId}`);
+            const file = fileInput.files[0];
+
+            if (!file) return;
+
+            // Validate file size (5MB max)
+            if (file.size > 5 * 1024 * 1024) {
+                showMessage('Image too large (max 5MB)', 'error');
+                return;
+            }
+
+            // Validate file type
+            if (!['image/png', 'image/jpeg', 'image/jpg'].includes(file.type)) {
+                showMessage('Invalid image format (only PNG and JPEG allowed)', 'error');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('image', file);
+
+            try {
+                showMessage(`Uploading image for Input ${inputId}...`, 'warning');
+
+                const response = await fetch(`/api/images/${inputId}`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) throw new Error('Upload failed');
+
+                const result = await response.json();
+
+                if (result.success) {
+                    showMessage(`Image uploaded for Input ${inputId}`, 'success');
+                    // Reload config to show the new image
+                    await loadConfig();
+                } else {
+                    showMessage(`Upload failed: ${result.message}`, 'error');
+                }
+            } catch (error) {
+                showMessage('Upload error: ' + error.message, 'error');
+            }
+
+            // Clear the file input
+            fileInput.value = '';
+        }
+
+        async function deleteImage(inputId) {
+            if (!confirm(`Remove image for Input ${inputId}?`)) return;
+
+            try {
+                showMessage(`Removing image for Input ${inputId}...`, 'warning');
+
+                const response = await fetch(`/api/images/${inputId}`, {
+                    method: 'DELETE'
+                });
+
+                if (!response.ok) throw new Error('Delete failed');
+
+                const result = await response.json();
+
+                if (result.success) {
+                    showMessage(`Image removed for Input ${inputId}`, 'success');
+                    // Reload config to update the UI
+                    await loadConfig();
+                } else {
+                    showMessage(`Delete failed: ${result.message}`, 'error');
+                }
+            } catch (error) {
+                showMessage('Delete error: ' + error.message, 'error');
+            }
         }
 
         function showMessage(text, type) {

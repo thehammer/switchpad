@@ -46,6 +46,7 @@ impl GuiApp {
         let ui = MainWindow::new()?;
 
         // Convert config inputs to Slint InputButton structs
+        // Note: Images are stored but not displayed in GUI yet (future enhancement)
         let input_buttons: Vec<InputButton> = self.config.inputs.iter()
             .map(|input| InputButton {
                 id: input.id as i32,

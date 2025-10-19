@@ -18,6 +18,83 @@ pub struct DisplayConfig {
     pub height: u32,
 }
 
+/// Layout configuration for button grid
+#[derive(Debug, Clone, Copy)]
+struct GridLayout {
+    rows: usize,
+    cols: usize,
+    button_size: f32,
+}
+
+/// Calculate optimal grid layout for buttons to maximize size while fitting all inputs
+///
+/// Algorithm:
+/// 1. Try different row/col combinations that can fit n buttons
+/// 2. For each combination, calculate the maximum square button size that fits
+/// 3. Choose the combination that gives the largest buttons
+///
+/// Constraints:
+/// - Buttons are square (width = height)
+/// - All buttons must fit on screen with padding
+/// - Maximize button size for best touch experience
+fn calculate_grid_layout(
+    display_width: u32,
+    display_height: u32,
+    num_buttons: usize,
+    padding: f32,
+    spacing: f32,
+) -> GridLayout {
+    if num_buttons == 0 {
+        return GridLayout {
+            rows: 0,
+            cols: 0,
+            button_size: 0.0,
+        };
+    }
+
+    let width = display_width as f32;
+    let height = display_height as f32;
+
+    let mut best_layout = GridLayout {
+        rows: 1,
+        cols: num_buttons,
+        button_size: 0.0,
+    };
+
+    // Try all possible row counts from 1 to num_buttons
+    for rows in 1..=num_buttons {
+        // Calculate minimum columns needed for this row count
+        let cols = (num_buttons as f32 / rows as f32).ceil() as usize;
+
+        // Calculate available space for buttons
+        let available_width = width - (2.0 * padding) - ((cols - 1) as f32 * spacing);
+        let available_height = height - (2.0 * padding) - ((rows - 1) as f32 * spacing);
+
+        // Calculate max button size (square) that fits in this grid
+        let max_button_width = available_width / cols as f32;
+        let max_button_height = available_height / rows as f32;
+
+        // Buttons are square, so use the smaller dimension
+        let button_size = max_button_width.min(max_button_height);
+
+        // Keep track of the layout with the largest buttons
+        if button_size > best_layout.button_size {
+            best_layout = GridLayout {
+                rows,
+                cols,
+                button_size,
+            };
+        }
+    }
+
+    info!(
+        "Optimal layout for {} buttons: {}×{} grid with {}px buttons",
+        num_buttons, best_layout.rows, best_layout.cols, best_layout.button_size
+    );
+
+    best_layout
+}
+
 /// Loads an image from a file path and converts it to a Slint Image
 fn load_image(path: &Path) -> Option<Image> {
     if !path.exists() {
@@ -151,11 +228,10 @@ impl GuiApp {
         // Create the Slint UI
         let ui = MainWindow::new()?;
 
-        // Set window size based on display configuration
-        ui.window().set_size(slint::PhysicalSize::new(
-            self.display_config.width,
-            self.display_config.height,
-        ));
+        // Set window dimensions based on display configuration
+        // Setting width/height properties (not preferred-*) disables window resizing
+        ui.set_window_width((self.display_config.width as f32).into());
+        ui.set_window_height((self.display_config.height as f32).into());
 
         // If no switch configured, show setup screen
         if !switch_configured {
@@ -201,12 +277,22 @@ impl GuiApp {
             })
             .collect();
 
-        // Organize inputs into rows for a nice grid layout
-        // 5 buttons fits well on 1280px displays (5 × 150px = 750px + spacing)
-        // 4 buttons fits well on 800px displays (4 × 150px = 600px + spacing)
-        const BUTTONS_PER_ROW: usize = 5;
+        // Calculate optimal grid layout based on number of buttons and display size
+        const PADDING: f32 = 10.0;   // Padding around the grid
+        const SPACING: f32 = 10.0;   // Spacing between buttons
+
+        let num_buttons = input_buttons.len();
+        let layout = calculate_grid_layout(
+            self.display_config.width,
+            self.display_config.height,
+            num_buttons,
+            PADDING,
+            SPACING,
+        );
+
+        // Organize inputs into rows based on calculated layout
         let input_rows: Vec<InputRow> = input_buttons
-            .chunks(BUTTONS_PER_ROW)
+            .chunks(layout.cols)
             .map(|chunk| InputRow {
                 buttons: ModelRc::new(VecModel::from(chunk.to_vec())),
             })
@@ -214,6 +300,7 @@ impl GuiApp {
 
         let rows_model = ModelRc::new(VecModel::from(input_rows));
         ui.set_input_rows(rows_model);
+        ui.set_button_size(layout.button_size.into());
         ui.set_active_input(initial_active);
 
         // Set up input click handler (only if we have a client)
@@ -421,6 +508,7 @@ impl GuiApp {
         let restart_client = poll_client_for_update.clone();
         let restart_backoff = backoff_state.clone();
         let restart_ui = ui.as_weak();
+        let display_config_for_reload = self.display_config;
 
         update_timer.start(
             slint::TimerMode::Repeated,
@@ -566,10 +654,22 @@ impl GuiApp {
                         })
                         .collect();
 
-                    // Organize into rows
-                    const BUTTONS_PER_ROW: usize = 5;
+                    // Calculate optimal grid layout based on number of buttons
+                    const PADDING: f32 = 10.0;
+                    const SPACING: f32 = 10.0;
+
+                    let num_buttons = input_buttons.len();
+                    let layout = calculate_grid_layout(
+                        display_config_for_reload.width,
+                        display_config_for_reload.height,
+                        num_buttons,
+                        PADDING,
+                        SPACING,
+                    );
+
+                    // Organize into rows based on calculated layout
                     let input_rows: Vec<InputRow> = input_buttons
-                        .chunks(BUTTONS_PER_ROW)
+                        .chunks(layout.cols)
                         .map(|chunk| InputRow {
                             buttons: ModelRc::new(VecModel::from(chunk.to_vec())),
                         })
@@ -585,6 +685,7 @@ impl GuiApp {
 
                         let rows_model = ModelRc::new(VecModel::from(input_rows));
                         ui_instance.set_input_rows(rows_model);
+                        ui_instance.set_button_size(layout.button_size.into());
                         info!("Inputs and images reloaded successfully");
                     }
                 }

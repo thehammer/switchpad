@@ -16,11 +16,13 @@ export struct InputRow {
 component input-button inherits Rectangle {
     in property <InputButton> input;
     in property <int> active-input;
+    in property <length> button-size: 150px;  // Dynamic size from layout calculation
 
     callback clicked(int);
 
-    min-width: 150px;
-    min-height: 130px;
+    // Buttons are square - use button-size for both dimensions
+    width: button-size;
+    height: button-size;
     background: transparent;
     border-width: active-input == input.id ? 3px : 1px;
     border-color: active-input == input.id ? #333333 : #cccccc;
@@ -39,26 +41,28 @@ component input-button inherits Rectangle {
             alignment: center;
             spacing: 5px;
 
-            // Show image if available - large size to fill button
+            // Show image if available - scale to ~70% of button size
             if input.has-image: Image {
                 source: input.custom-image;
-                width: 130px;
-                height: 130px;
+                width: button-size * 0.7;
+                height: button-size * 0.7;
                 image-fit: contain;
             }
 
             Text {
                 text: input.label;
-                font-size: input.has-image ? 14px : 18px;
+                // Scale font size based on button size (roughly 10-12% of button size)
+                font-size: input.has-image ? button-size * 0.10 : button-size * 0.12;
                 color: #333333;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                wrap: word-wrap;
             }
 
             // Only show ID number if no image
             if !input.has-image: Text {
                 text: "#" + input.id;
-                font-size: 12px;
+                font-size: button-size * 0.08;
                 color: #666666;
                 horizontal-alignment: center;
             }
@@ -229,16 +233,21 @@ component setup-screen inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Switchpad";
-    preferred-width: 800px;
-    preferred-height: 480px;
-    min-width: 320px;
-    min-height: 240px;
+    // Setting width and height (not preferred-width/height) disables resizing
+    // Default to Touch Display 2 Landscape (1280x720)
+    // Window size is set programmatically via in-property based on display preset
+    in-out property <length> window-width: 1280px;
+    in-out property <length> window-height: 720px;
+
+    width: window-width;
+    height: window-height;
 
     // Properties
     in property <[InputRow]> input-rows: [];
     in property <bool> show-setup: false;
     in property <string> config-url: "";
     in property <image> qr-code;
+    in property <length> button-size: 150px;  // Dynamic button size from layout calculation
 
     in-out property <int> active-input: 0;
 
@@ -263,6 +272,7 @@ export component MainWindow inherits Window {
                 for button in row.buttons: input-button {
                     input: button;
                     active-input: root.active-input;
+                    button-size: root.button-size;
                     clicked(id) => { root.input-clicked(id); }
                 }
             }
